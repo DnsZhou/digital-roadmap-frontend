@@ -131,21 +131,24 @@ const toErrorObject = (error: unknown): ErrorObject => {
 
 const isWorkspaceFilteringError = (error?: unknown) => toErrorObject(error).message === WORKSPACE_FILTERING_ERROR;
 
-const formatUpcomingRows = (rows: UpcomingCatalogRow[]): UpcomingChanges[] => {
+const getLocalDateString = () => {
   const now = new Date();
   const todayStr = [
     now.getFullYear(),
     String(now.getMonth() + 1).padStart(2, '0'),
     String(now.getDate()).padStart(2, '0'),
   ].join('-');
+  return todayStr;
+};
 
+const formatUpcomingRows = (rows: UpcomingCatalogRow[], fallbackDate: string): UpcomingChanges[] => {
   return rows.map((item) => ({
     ...item,
     type: capitalizeFirstLetter(item.type),
     ...(item.details && {
       details: {
         ...item.details,
-        deployedDate: item.details.deployedDate ?? todayStr,
+        deployedDate: item.details.deployedDate ?? fallbackDate,
       },
     }),
   })) as UpcomingChanges[];
@@ -154,6 +157,7 @@ const formatUpcomingRows = (rows: UpcomingCatalogRow[]): UpcomingChanges[] => {
 const mergeCatalogWithCorrelation = (
   catalog: UpcomingCatalogRow[],
   correlated: UpcomingChangeRow[],
+  fallbackDate: string,
   hasEmptyInventory = false
 ): UpcomingChanges[] => {
   const correlatedByKey = new Map(correlated.map((row) => [itemKey(row), row]));
@@ -191,7 +195,7 @@ const mergeCatalogWithCorrelation = (
     };
   });
 
-  return formatUpcomingRows(merged);
+  return formatUpcomingRows(merged, fallbackDate);
 };
 
 const isValidRelease = (data: UpcomingChanges[], release: string) => {
@@ -224,6 +228,7 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
   const catalogRowsRef = useRef<UpcomingCatalogRow[] | null>(null);
   const correlationRowsRef = useRef<UpcomingChangeRow[] | null>(null);
   const correlationInventoryEmptyRef = useRef(false);
+  const catalogFallbackDateRef = useRef(getLocalDateString());
   const initialUrlFiltersAppliedRef = useRef(false);
 
   const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -278,7 +283,10 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
       // Release and date values describe the complete roadmap catalog. Relevant
       // rows can be empty for a valid catalog filter, so defer invalidation until
       // the catalog has loaded and can be used as the validation source.
-      const catalogData = catalogRowsRef.current === null ? undefined : formatUpcomingRows(catalogRowsRef.current);
+      const catalogData =
+        catalogRowsRef.current === null
+          ? undefined
+          : formatUpcomingRows(catalogRowsRef.current, catalogFallbackDateRef.current);
       const canValidateCatalogFilters = catalogData !== undefined;
 
       const newFilters: Filter = { ...filtersForURLRef.current, viewFilter: view };
@@ -302,6 +310,7 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
           setCurrentTypeFilters(type);
           newFilters.type = type;
         } else {
+          setCurrentTypeFilters(new Set());
           delete newFilters.type;
         }
       }
@@ -321,6 +330,7 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
           setCurrentAddedToRoadmapFilter(addedToRoadmap);
           newFilters.addedToRoadmap = addedToRoadmap;
         } else {
+          setCurrentAddedToRoadmapFilter('');
           delete newFilters.addedToRoadmap;
         }
       }
@@ -343,21 +353,27 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
             ? mergeCatalogWithCorrelation(
                 catalog,
                 correlationRowsRef.current,
+                catalogFallbackDateRef.current,
                 correlationInventoryEmptyRef.current
               )
-            : formatUpcomingRows(catalog)
+            : formatUpcomingRows(catalog, catalogFallbackDateRef.current)
           : [];
         processData(rows);
         setNoDataAvailable(
           correlationRowsRef.current !== null &&
-            !formatUpcomingRows(correlationRowsRef.current as UpcomingCatalogRow[]).some(isRelevant)
+            !formatUpcomingRows(
+              correlationRowsRef.current as UpcomingCatalogRow[],
+              catalogFallbackDateRef.current
+            ).some(isRelevant)
         );
         return rows;
       }
 
       const correlationRows = correlationRowsRef.current;
       const rows = correlationRows
-        ? formatUpcomingRows(correlationRows as UpcomingCatalogRow[]).filter(isRelevant)
+        ? formatUpcomingRows(correlationRows as UpcomingCatalogRow[], catalogFallbackDateRef.current).filter(
+            isRelevant
+          )
         : [];
       processData(rows);
       setNoDataAvailable(correlationRows !== null && rows.length === 0);
@@ -392,6 +408,8 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
 
   const loadCatalog = useCallback(
     async (signal: AbortSignal) => {
+      const fallbackDate = getLocalDateString();
+      catalogFallbackDateRef.current = fallbackDate;
       setCatalogStatus('loading');
       setCatalogError(undefined);
       try {
@@ -407,8 +425,13 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
         catalogRowsRef.current = rows;
         setCatalogStatus('ready');
         const allRows = correlationRowsRef.current
-          ? mergeCatalogWithCorrelation(rows, correlationRowsRef.current, correlationInventoryEmptyRef.current)
-          : formatUpcomingRows(rows);
+          ? mergeCatalogWithCorrelation(
+              rows,
+              correlationRowsRef.current,
+              fallbackDate,
+              correlationInventoryEmptyRef.current
+            )
+          : formatUpcomingRows(rows, fallbackDate);
         applyView(selectedViewFilterRef.current);
 
         if (!initialUrlFiltersAppliedRef.current) {
@@ -417,7 +440,8 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
         if (
           selectedViewFilterRef.current === 'relevant' &&
           correlationRowsRef.current !== null &&
-          formatUpcomingRows(correlationRowsRef.current as UpcomingCatalogRow[]).filter(isRelevant).length === 0 &&
+          formatUpcomingRows(correlationRowsRef.current as UpcomingCatalogRow[], fallbackDate).filter(isRelevant)
+            .length === 0 &&
           rows.length > 0
         ) {
           changeView('all', true);
@@ -473,7 +497,10 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
           return;
         }
         correlationRowsRef.current = rows;
-        const relevantRows = formatUpcomingRows(rows as UpcomingCatalogRow[]).filter(isRelevant);
+        const relevantRows = formatUpcomingRows(
+          rows as UpcomingCatalogRow[],
+          catalogFallbackDateRef.current
+        ).filter(isRelevant);
         setNoDataAvailable(relevantRows.length === 0);
         const viewAtCompletion = selectedViewFilterRef.current;
         const activeRows = applyView(viewAtCompletion);

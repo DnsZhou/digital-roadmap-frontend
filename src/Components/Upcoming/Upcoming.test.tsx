@@ -29,6 +29,8 @@ jest.mock('../UpcomingTable/UpcomingTable', () => {
     initialNameFilter,
     initialDateFilter,
     initialReleaseFilters,
+    initialAddedToRoadmapFilter,
+    filtersForURL,
     selectedViewFilter,
     handleViewFilterChange,
     setFiltersForURL,
@@ -61,6 +63,7 @@ jest.mock('../UpcomingTable/UpcomingTable', () => {
         <div data-testid="initial-name-filter">{initialNameFilter}</div>
         <div data-testid="initial-date-filter">{initialDateFilter}</div>
         <div data-testid="initial-release-filters">{JSON.stringify(initialReleaseFilters)}</div>
+        <div data-testid="initial-added-to-roadmap-filter">{initialAddedToRoadmapFilter}</div>
         <div data-testid="selected-view-filter">{selectedViewFilter}</div>
         <div data-testid="relevant-filters-disabled">{Boolean(isRelevantFiltersDisabled).toString()}</div>
         <div data-testid="no-data-available">{noDataAvailable.toString()}</div>
@@ -93,6 +96,12 @@ jest.mock('../UpcomingTable/UpcomingTable', () => {
           data-testid="switch-to-relevant"
         >
           Switch to Relevant
+        </button>
+        <button
+          onClick={() => setFiltersForURL({ ...filtersForURL, name: 'Test' })}
+          data-testid="edit-name-filter"
+        >
+          Edit name filter
         </button>
       </div>
     );
@@ -1172,6 +1181,37 @@ describe('UpcomingTab', () => {
       });
     });
 
+    test('clears rejected provisional type and roadmap-age filters after another filter is edited', async () => {
+      type CatalogResponse = Awaited<ReturnType<typeof getUpcomingChanges>>;
+      let resolveCatalog: (value: CatalogResponse) => void = () => undefined;
+      mockGetUpcomingChanges.mockReturnValue(
+        new Promise<CatalogResponse>((resolve) => (resolveCatalog = resolve))
+      );
+      setupSearchParamsMock({
+        viewFilter: 'all',
+        type: 'Invalid',
+        addedToRoadmap: 'invalidRange',
+      });
+
+      renderComponent('viewFilter=all&type=Invalid&addedToRoadmap=invalidRange');
+      fireEvent.click(screen.getByTestId('edit-name-filter'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('initial-type-filters')).toHaveTextContent('Invalid');
+        expect(screen.getByTestId('initial-added-to-roadmap-filter')).toHaveTextContent('invalidRange');
+      });
+
+      await act(async () => {
+        resolveCatalog({ data: mockCatalogData });
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('initial-type-filters')).toHaveTextContent('[]');
+        expect(screen.getByTestId('initial-added-to-roadmap-filter')).toBeEmptyDOMElement();
+        expect(screen.getByTestId('initial-name-filter')).toHaveTextContent('Test');
+      });
+    });
+
     // RSPEED-2766: verify that clicking a type card preserves viewFilter=all when set via URL on page load
     test('U1: clicking Changes card preserves viewFilter=all after URL-initialized load', async () => {
       setupSearchParamsMock({ viewFilter: 'all' });
@@ -1488,6 +1528,56 @@ describe('UpcomingTab', () => {
 
       const deployedDates = JSON.parse(screen.getByTestId('table-deployed-dates').textContent!);
       expect(deployedDates).toEqual([todayStr]);
+    });
+
+    test('keeps the fallback date stable when the catalog is reformatted after midnight', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2024-12-01T23:59:00.000Z'));
+
+      try {
+        setupSearchParamsMock({ viewFilter: 'all' });
+        mockGetAccessibleHostUuids.mockReturnValue(
+          new Promise<Awaited<ReturnType<typeof getAccessibleHostUuids>>>(() => undefined)
+        );
+
+        const nullDateItem = {
+          ...mockCatalogData[0],
+          name: 'Null Date Item',
+          details: { ...mockCatalogData[0].details!, deployedDate: null },
+        };
+        const realDateItem = {
+          ...mockCatalogData[1],
+          details: { ...mockCatalogData[1].details!, deployedDate: '2024-02-01' },
+        };
+        mockGetUpcomingChanges.mockResolvedValue({ data: [nullDateItem, realDateItem] } as Awaited<
+          ReturnType<typeof getUpcomingChanges>
+        >);
+
+        await act(async () => {
+          renderComponent('viewFilter=all');
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        expect(JSON.parse(screen.getByTestId('table-deployed-dates').textContent!)).toEqual([
+          '2024-12-01',
+          '2024-02-01',
+        ]);
+
+        jest.setSystemTime(new Date('2024-12-02T00:01:00.000Z'));
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('switch-to-all'));
+          await Promise.resolve();
+        });
+
+        expect(JSON.parse(screen.getByTestId('table-deployed-dates').textContent!)).toEqual([
+          '2024-12-01',
+          '2024-02-01',
+        ]);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

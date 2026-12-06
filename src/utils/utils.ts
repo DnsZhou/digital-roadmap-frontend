@@ -62,8 +62,29 @@ export const checkValidityOfQueryParam = (queryParam: string, queryValue: string
   }
 };
 
+const toWellFormedString = (value: string) => {
+  let result = '';
+  for (let index = 0; index < value.length; index += 1) {
+    const codeUnit = value.charCodeAt(index);
+    if (codeUnit >= 0xd800 && codeUnit <= 0xdbff) {
+      const nextCodeUnit = value.charCodeAt(index + 1);
+      if (nextCodeUnit >= 0xdc00 && nextCodeUnit <= 0xdfff) {
+        result += value[index] + value[index + 1];
+        index += 1;
+      } else {
+        result += '\ufffd';
+      }
+    } else if (codeUnit >= 0xdc00 && codeUnit <= 0xdfff) {
+      result += '\ufffd';
+    } else {
+      result += value[index];
+    }
+  }
+  return result;
+};
+
 export const buildURL = (filter: Filter) => {
-  const encode = (value: string) => encodeURIComponent(value);
+  const encode = (value: string) => encodeURIComponent(toWellFormedString(value));
   let encodedData = '';
   if (filter['name']) {
     encodedData += `name=${encode(filter['name'])}`;

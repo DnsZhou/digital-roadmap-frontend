@@ -209,6 +209,13 @@ describe('buildURL', () => {
     expect(params.get('release')).toBe('Release & 1.0');
     expect(params.get('type')).toBe('Change,Deprecation');
   });
+
+  it('replaces malformed UTF-16 while preserving valid Unicode filter values', () => {
+    const malformedName = 'Roadmap 中文 \ud800 item \udc00 🚀';
+    const url = buildURL({ name: malformedName });
+
+    expect(new URLSearchParams(url).get('name')).toBe('Roadmap 中文 \ufffd item \ufffd 🚀');
+  });
 });
 
 describe('buildExportData', () => {
