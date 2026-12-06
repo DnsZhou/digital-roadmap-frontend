@@ -553,7 +553,8 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
     setCurrentNameFilters('');
     setCurrentReleaseFilters([]);
     setCurrentAddedToRoadmapFilter('');
-    const nextView = noDataAvailable ? 'all' : 'relevant';
+    const nextView =
+      selectedViewFilterRef.current === 'relevant' && noDataAvailable ? 'all' : selectedViewFilterRef.current;
     changeView(nextView, false);
     const newFilters: Filter = { ...DEFAULT_FILTERS, viewFilter: nextView };
     setFiltersForURL(newFilters);
@@ -665,20 +666,21 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
     progress && progress.total > 0
       ? "We're preparing roadmap data for " + progress.total.toLocaleString('en-US') + ' systems'
       : "We're preparing roadmap data";
+  const progressAlert =
+    correlation.status === 'loading' ? (
+      <div data-testid="upcoming-correlation-progress">
+        <BatchLoadAlert
+          title={preparingTitle}
+          description={PREPARING_DESCRIPTION}
+          completed={progress?.completed ?? 0}
+          total={progress?.total ?? 0}
+          progressAriaLabel="Roadmap data loading progress"
+        />
+      </div>
+    ) : null;
 
   return (
     <Stack className="drf-lifecycle__upcoming" hasGutter>
-      {correlation.status === 'loading' && (
-        <StackItem data-testid="upcoming-correlation-progress">
-          <BatchLoadAlert
-            title={preparingTitle}
-            description={PREPARING_DESCRIPTION}
-            completed={progress?.completed ?? 0}
-            total={progress?.total ?? 0}
-            progressAriaLabel="Roadmap data loading progress"
-          />
-        </StackItem>
-      )}
       <StackItem>
         <Grid hasGutter span={12}>
           <GridItem span={4}>
@@ -787,11 +789,16 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
           setFiltersForURL={updateChildFilters}
           selectedViewFilter={selectedViewFilter}
           handleViewFilterChange={handleViewFilterChange}
+          isRelevantFiltersDisabled={
+            selectedViewFilter === 'relevant' &&
+            (correlation.status === 'idle' || correlation.status === 'loading')
+          }
           noDataAvailable={noDataAvailable}
+          afterFiltersContent={progressAlert}
           contentStatus={contentStatus}
           contentError={activeError?.message}
           onRetryContent={activeViewIsAll ? retryCatalog : retryCorrelation}
-          contentRetryLabel={activeViewIsAll ? 'Try again' : 'Retry all'}
+          contentRetryLabel={activeViewIsAll ? 'Try again' : 'Refresh'}
           countsPending={activeViewIsAll && catalogStatus === 'ready' && correlation.status === 'loading'}
           countsFailed={activeViewIsAll && catalogStatus === 'ready' && correlation.status === 'error'}
           isExportDisabled={exportIsDisabled}

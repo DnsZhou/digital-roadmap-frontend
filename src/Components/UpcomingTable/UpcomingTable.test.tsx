@@ -292,8 +292,16 @@ describe('UpcomingTable', () => {
 
       await waitFor(() => {
         expect(defaultProps.resetInitialFilters).toHaveBeenCalled();
-        expect(defaultProps.setFiltersForURL).toHaveBeenCalledWith(DEFAULT_FILTERS);
+        expect(defaultProps.setFiltersForURL).toHaveBeenCalledWith({ ...DEFAULT_FILTERS, viewFilter: 'relevant' });
       });
+    });
+
+    test('preserves the All view in the URL when resetting filters', () => {
+      render(<UpcomingTable {...defaultProps} selectedViewFilter="all" />);
+
+      fireEvent.click(screen.getByTestId('reset-filters'));
+
+      expect(defaultProps.setFiltersForURL).toHaveBeenCalledWith({ ...DEFAULT_FILTERS, viewFilter: 'all' });
     });
   });
 
@@ -484,6 +492,77 @@ describe('UpcomingTable', () => {
 
       expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('relevant');
       expect(screen.getByTestId('no-data-available')).toHaveTextContent('true');
+    });
+
+    test('renders content after filters and before the table loading state', () => {
+      render(
+        <UpcomingTable
+          {...defaultProps}
+          contentStatus="loading"
+          afterFiltersContent={<div data-testid="after-filters-content">Progress alert</div>}
+        />
+      );
+
+      const filters = screen.getByTestId('upcoming-table-filters');
+      const progressAlert = screen.getByTestId('after-filters-content');
+      const loadingState = screen.getByRole('status', { name: 'Loading roadmap data' });
+
+      expect(filters.compareDocumentPosition(progressAlert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(progressAlert.compareDocumentPosition(loadingState) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    test('shows a danger exclamation icon and friendly refresh action for Relevant network errors', () => {
+      const onRetryContent = jest.fn();
+      render(
+        <UpcomingTable
+          {...defaultProps}
+          contentStatus="error"
+          contentError="Network Error"
+          contentRetryLabel="Refresh"
+          onRetryContent={onRetryContent}
+        />
+      );
+
+      expect(screen.getByRole('heading', { name: 'Unable to load Roadmap data' })).toBeInTheDocument();
+      expect(screen.getByText('Refresh to try again')).toBeInTheDocument();
+      expect(screen.queryByText('Network Error')).not.toBeInTheDocument();
+      const errorState = document.querySelector('.pf-v6-c-empty-state.pf-m-danger');
+      const errorIcon = errorState?.querySelector('.pf-v6-c-empty-state__icon svg');
+      expect(errorIcon).toBeInTheDocument();
+      expect(errorState).toHaveClass('pf-m-danger');
+      expect(
+        errorIcon!.compareDocumentPosition(screen.getByRole('heading', { name: 'Unable to load Roadmap data' })) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+      const refreshButton = screen.getByRole('button', { name: 'Refresh' });
+      expect(refreshButton).toHaveClass('pf-m-primary');
+
+      fireEvent.click(refreshButton);
+      expect(onRetryContent).toHaveBeenCalledTimes(1);
+    });
+
+    test('keeps catalog load errors separate from Relevant refresh messaging', () => {
+      render(
+        <UpcomingTable
+          {...defaultProps}
+          selectedViewFilter="all"
+          contentStatus="error"
+          contentError="Network Error"
+          contentRetryLabel="Try again"
+          onRetryContent={jest.fn()}
+        />
+      );
+
+      expect(screen.getByRole('heading', { name: 'Failed to load data' })).toBeInTheDocument();
+      expect(screen.getByText('Network Error')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Try again' })).toHaveClass('pf-m-link');
+      const errorState = document.querySelector('.pf-v6-c-empty-state.pf-m-danger');
+      const errorIcon = errorState?.querySelector('.pf-v6-c-empty-state__icon svg');
+      expect(errorIcon).toBeInTheDocument();
+      expect(
+        errorIcon!.compareDocumentPosition(screen.getByRole('heading', { name: 'Failed to load data' })) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
     });
 
     test('calls handleViewFilterChange when triggered', () => {

@@ -31,6 +31,9 @@ jest.mock('../UpcomingTable/UpcomingTable', () => {
     initialReleaseFilters,
     selectedViewFilter,
     handleViewFilterChange,
+    setFiltersForURL,
+    isRelevantFiltersDisabled,
+    afterFiltersContent,
     noDataAvailable,
     contentStatus,
     contentError,
@@ -43,6 +46,8 @@ jest.mock('../UpcomingTable/UpcomingTable', () => {
   }: any) {
     return (
       <div data-testid="upcoming-table">
+        <div data-testid="upcoming-table-filters-placeholder" />
+        {afterFiltersContent}
         <div data-testid="table-data-count">{data.length}</div>
         <div data-testid="table-types">{JSON.stringify(data.map((d: any) => d.type))}</div>
         <div data-testid="table-names">{JSON.stringify(data.map((d: any) => d.name))}</div>
@@ -57,6 +62,7 @@ jest.mock('../UpcomingTable/UpcomingTable', () => {
         <div data-testid="initial-date-filter">{initialDateFilter}</div>
         <div data-testid="initial-release-filters">{JSON.stringify(initialReleaseFilters)}</div>
         <div data-testid="selected-view-filter">{selectedViewFilter}</div>
+        <div data-testid="relevant-filters-disabled">{Boolean(isRelevantFiltersDisabled).toString()}</div>
         <div data-testid="no-data-available">{noDataAvailable.toString()}</div>
         <div data-testid="table-content-status">{contentStatus}</div>
         <div data-testid="table-content-error">{contentError ?? ''}</div>
@@ -69,13 +75,23 @@ jest.mock('../UpcomingTable/UpcomingTable', () => {
             {contentRetryLabel}
           </button>
         )}
-        <button onClick={resetInitialFilters} data-testid="reset-filters">
+        <button
+          onClick={() => {
+            resetInitialFilters();
+            setFiltersForURL({ name: '', viewFilter: noDataAvailable ? 'all' : selectedViewFilter });
+          }}
+          data-testid="reset-filters"
+        >
           Reset Filters
         </button>
         <button onClick={() => handleViewFilterChange('all')} data-testid="switch-to-all">
           Switch to All
         </button>
-        <button onClick={() => handleViewFilterChange('relevant')} data-testid="switch-to-relevant">
+        <button
+          onClick={() => handleViewFilterChange('relevant')}
+          disabled={noDataAvailable}
+          data-testid="switch-to-relevant"
+        >
           Switch to Relevant
         </button>
       </div>
@@ -246,7 +262,13 @@ describe('UpcomingTab', () => {
       expect(screen.getByTestId('table-content-status')).toHaveTextContent('loading');
       expect(screen.getByRole('heading', { name: /preparing roadmap data/ })).toBeInTheDocument();
       const correlationProgress = screen.getByTestId('upcoming-correlation-progress');
-      expect(correlationProgress.parentElement?.firstElementChild).toBe(correlationProgress);
+      const filters = screen.getByTestId('upcoming-table-filters-placeholder');
+      expect(correlationProgress.closest('[data-testid="upcoming-table"]')).toBeInTheDocument();
+      expect(filters.compareDocumentPosition(correlationProgress) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(
+        correlationProgress.compareDocumentPosition(screen.getByTestId('table-data-count')) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
       const summaryCountSkeletons = screen.getAllByTestId('upcoming-summary-count-skeleton');
       expect(summaryCountSkeletons).toHaveLength(3);
       summaryCountSkeletons.forEach((skeleton) => {
@@ -423,14 +445,26 @@ describe('UpcomingTab', () => {
       renderComponent();
       await waitFor(() => expect(mockGetUpcomingChanges).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(screen.getByTestId('table-content-status')).toHaveTextContent('loading'));
+      expect(screen.getByTestId('switch-to-relevant')).toBeEnabled();
+      expect(screen.getByTestId('relevant-filters-disabled')).toHaveTextContent('true');
 
       fireEvent.click(screen.getByTestId('switch-to-all'));
       await waitFor(() => {
         expect(screen.getByTestId('table-content-status')).toHaveTextContent('ready');
         expect(screen.getByTestId('table-data-count')).toHaveTextContent('3');
       });
+      expect(screen.getByTestId('relevant-filters-disabled')).toHaveTextContent('false');
       expect(screen.getByTestId('counts-pending')).toHaveTextContent('true');
       expect(screen.getByTestId('export-disabled')).toHaveTextContent('true');
+
+      fireEvent.click(screen.getByTestId('switch-to-relevant'));
+      expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('relevant');
+      expect(screen.getByTestId('table-content-status')).toHaveTextContent('loading');
+      expect(screen.getByTestId('relevant-filters-disabled')).toHaveTextContent('true');
+
+      fireEvent.click(screen.getByTestId('switch-to-all'));
+      expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('all');
+      expect(screen.getByTestId('relevant-filters-disabled')).toHaveTextContent('false');
 
       await act(async () => resolveCorrelation(upcomingResponse(mockAllData)));
       await waitFor(() => expect(screen.getByTestId('counts-pending')).toHaveTextContent('false'));
@@ -456,7 +490,7 @@ describe('UpcomingTab', () => {
       renderComponent();
       await waitFor(() => expect(screen.getByTestId('table-content-status')).toHaveTextContent('error'));
       expect(screen.getByTestId('table-content-error')).toHaveTextContent('Correlation unavailable');
-      expect(screen.getByTestId('retry-content')).toHaveTextContent('Retry all');
+      expect(screen.getByTestId('retry-content')).toHaveTextContent('Refresh');
 
       fireEvent.click(screen.getByTestId('switch-to-all'));
       expect(screen.getByTestId('table-content-status')).toHaveTextContent('ready');
@@ -792,6 +826,60 @@ describe('UpcomingTab', () => {
   });
 
   describe('Card Interactions', () => {
+    test('keeps All selected after clearing Additions following repeated view switches', async () => {
+      await act(async () => renderComponent());
+      await waitFor(() => expect(screen.getByTestId('table-content-status')).toHaveTextContent('ready'));
+
+      fireEvent.click(screen.getByTestId('switch-to-all'));
+      fireEvent.click(screen.getByTestId('switch-to-relevant'));
+      await waitFor(() => expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('relevant'));
+      fireEvent.click(screen.getByTestId('switch-to-all'));
+      await waitFor(() => expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('all'));
+
+      const additionsButton = screen
+        .getAllByRole('button')
+        .find((button) => button.getAttribute('aria-labelledby') === 'filter-by-type-3');
+      expect(additionsButton).toBeInTheDocument();
+      fireEvent.click(additionsButton!);
+      expect(screen.getByTestId('initial-type-filters')).toHaveTextContent('Addition');
+      expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('all');
+
+      mockSetSearchParams.mockClear();
+      fireEvent.click(screen.getByTestId('reset-filters'));
+
+      expect(screen.getByTestId('initial-type-filters')).toHaveTextContent('[]');
+      expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('all');
+      const latestUrl = mockSetSearchParams.mock.calls[mockSetSearchParams.mock.calls.length - 1][0];
+      expect(latestUrl).toContain('viewFilter=all');
+    });
+
+    test('clearing filters keeps the All view selected while correlation is loading', async () => {
+      mockGetAllUpcomingChanges.mockImplementation(() => new Promise(() => undefined));
+      setupSearchParamsMock({ viewFilter: 'all' });
+
+      renderComponent('viewFilter=all');
+      await waitFor(() => {
+        expect(screen.getByTestId('table-content-status')).toHaveTextContent('ready');
+        expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('all');
+      });
+
+      const deprecationsButton = screen
+        .getAllByRole('button')
+        .find((button) => button.getAttribute('aria-labelledby') === 'Deprecations');
+      expect(deprecationsButton).toBeInTheDocument();
+      fireEvent.click(deprecationsButton!);
+      expect(screen.getByTestId('initial-type-filters')).toHaveTextContent('Deprecation');
+
+      mockSetSearchParams.mockClear();
+      fireEvent.click(screen.getByTestId('reset-filters'));
+
+      expect(screen.getByTestId('initial-type-filters')).toHaveTextContent('[]');
+      expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('all');
+      expect(screen.getByTestId('relevant-filters-disabled')).toHaveTextContent('false');
+      const latestUrl = mockSetSearchParams.mock.calls[mockSetSearchParams.mock.calls.length - 1][0];
+      expect(latestUrl).toContain('viewFilter=all');
+    });
+
     test('clicking deprecations card filters by deprecation type', async () => {
       await act(async () => {
         renderComponent();

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Badge,
   Dropdown,
@@ -68,6 +68,7 @@ interface UpcomingTableFiltersProps {
   setFiltersForURL: (filters: Filter) => void;
   selectedViewFilter: string;
   handleViewFilterChange: (filter: string) => void;
+  isRelevantFiltersDisabled?: boolean;
   noDataAvailable?: boolean; // Add noDataAvailable prop with optional flag
   onExport: (format: ExportFormat) => void;
   canExport: boolean;
@@ -100,6 +101,7 @@ export const UpcomingTableFilters: React.FunctionComponent<UpcomingTableFiltersP
   setFiltersForURL,
   selectedViewFilter,
   handleViewFilterChange,
+  isRelevantFiltersDisabled = false,
   noDataAvailable = false, // Default to false if not provided
   onExport,
   canExport,
@@ -114,6 +116,16 @@ export const UpcomingTableFilters: React.FunctionComponent<UpcomingTableFiltersP
     'Name' | 'Type' | 'Release' | 'Release date' | 'Added to roadmap'
   >('Name');
   const [isAttributeMenuOpen, setIsAttributeMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (isRelevantFiltersDisabled) {
+      setIsTypeMenuOpen(false);
+      setIsReleaseMenuOpen(false);
+      setIsDateMenuOpen(false);
+      setIsAddedToRoadmapMenuOpen(false);
+      setIsAttributeMenuOpen(false);
+    }
+  }, [isRelevantFiltersDisabled]);
 
   const buildPagination = (variant: 'bottom' | 'top' | PaginationVariant, isCompact: boolean) => (
     <Pagination
@@ -172,6 +184,7 @@ export const UpcomingTableFilters: React.FunctionComponent<UpcomingTableFiltersP
           ref={toggleRef}
           onClick={onReleaseToggleClick}
           isExpanded={isReleaseMenuOpen}
+          isDisabled={isRelevantFiltersDisabled}
           {...(releaseSelections.length > 0 && {
             badge: <Badge isRead>{releaseSelections.length}</Badge>,
           })}
@@ -230,6 +243,7 @@ export const UpcomingTableFilters: React.FunctionComponent<UpcomingTableFiltersP
           ref={toggleRef}
           onClick={onDateToggleClick}
           isExpanded={isDateMenuOpen}
+          isDisabled={isRelevantFiltersDisabled}
           style={
             {
               width: '200px',
@@ -293,6 +307,7 @@ export const UpcomingTableFilters: React.FunctionComponent<UpcomingTableFiltersP
           ref={toggleRef}
           onClick={onAddedToRoadmapToggleClick}
           isExpanded={isAddedToRoadmapMenuOpen}
+          isDisabled={isRelevantFiltersDisabled}
           style={
             {
               width: '200px',
@@ -350,6 +365,7 @@ export const UpcomingTableFilters: React.FunctionComponent<UpcomingTableFiltersP
           ref={toggleRef}
           onClick={onTypeMenuToggleClick}
           isExpanded={isTypeMenuOpen}
+          isDisabled={isRelevantFiltersDisabled}
           {...(typeSelections.size > 0 && {
             badge: <Badge isRead>{typeSelections.size}</Badge>,
           })}
@@ -399,6 +415,7 @@ export const UpcomingTableFilters: React.FunctionComponent<UpcomingTableFiltersP
           ref={toggleRef}
           onClick={onAttributeToggleClick}
           isExpanded={isAttributeMenuOpen}
+          isDisabled={isRelevantFiltersDisabled}
           icon={<FilterIcon />}
         >
           {activeAttributeMenu}
@@ -460,6 +477,7 @@ export const UpcomingTableFilters: React.FunctionComponent<UpcomingTableFiltersP
     <SearchInput
       placeholder="Filter by name"
       value={searchValue}
+      isDisabled={isRelevantFiltersDisabled}
       onChange={(_event, value) => {
         setSearchValue(value);
         const newFilters = { ...filtersForURL };

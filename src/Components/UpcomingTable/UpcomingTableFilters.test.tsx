@@ -146,6 +146,34 @@ describe('UpcomingTableFilters', () => {
       expect(relevantButton).toHaveAttribute('disabled');
     });
 
+    test('keeps "Relevant only" enabled while relevant data is loading', () => {
+      render(<UpcomingTableFilters {...defaultProps} isRelevantFiltersDisabled />);
+
+      const relevantButton = screen.getByRole('button', { name: 'Relevant only' });
+      expect(relevantButton).toBeEnabled();
+
+      fireEvent.click(relevantButton);
+      expect(mockHandleViewFilterChange).toHaveBeenCalledWith('relevant');
+    });
+
+    test('disables the name selector and search input while Relevant is loading', () => {
+      render(<UpcomingTableFilters {...defaultProps} isRelevantFiltersDisabled />);
+
+      expect(screen.getByRole('button', { name: 'Name' })).toBeDisabled();
+      expect(screen.getByPlaceholderText('Filter by name')).toBeDisabled();
+    });
+
+    test('disables the type selector and type filter while Relevant is loading', () => {
+      const { rerender } = render(<UpcomingTableFilters {...defaultProps} />);
+      fireEvent.click(screen.getByRole('button', { name: /Name/i }));
+      fireEvent.click(screen.getByText('Type'));
+
+      rerender(<UpcomingTableFilters {...defaultProps} isRelevantFiltersDisabled />);
+
+      expect(screen.getByRole('button', { name: 'Type' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Filter by type' })).toBeDisabled();
+    });
+
     test('wraps "Relevant only" in tooltip only when disabled (noDataAvailable)', () => {
       const { rerender } = render(<UpcomingTableFilters {...defaultProps} noDataAvailable={false} />);
 

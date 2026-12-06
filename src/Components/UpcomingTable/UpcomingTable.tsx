@@ -16,6 +16,7 @@ import { SortByDirection, Table, Tbody, Td, Th, ThProps, Thead, Tr } from '@patt
 import { TableRow } from '../../Components/UpcomingRow/UpcomingRow';
 import SearchIcon from '@patternfly/react-icons/dist/esm/icons/search-icon';
 import AngleDownIcon from '@patternfly/react-icons/dist/esm/icons/angle-down-icon';
+import ExclamationCircleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-circle-icon';
 import './upcoming-table.scss';
 import { UpcomingChanges } from '../../types/UpcomingChanges';
 import UpcomingTableFilters from './UpcomingTableFilters';
@@ -53,7 +54,9 @@ interface UpcomingTableProps {
   setFiltersForURL: (filters: Filter) => void;
   selectedViewFilter: string;
   handleViewFilterChange: (filter: string) => void;
+  isRelevantFiltersDisabled?: boolean;
   noDataAvailable?: boolean;
+  afterFiltersContent?: React.ReactNode;
   contentStatus?: UpcomingContentStatus;
   contentError?: string;
   onRetryContent?: () => void;
@@ -77,7 +80,9 @@ export const UpcomingTable: React.FunctionComponent<UpcomingTableProps> = ({
   setFiltersForURL,
   selectedViewFilter,
   handleViewFilterChange,
+  isRelevantFiltersDisabled = false,
   noDataAvailable = false, // Default to false if not provided
+  afterFiltersContent,
   contentStatus = 'ready',
   contentError,
   onRetryContent,
@@ -300,7 +305,8 @@ export const UpcomingTable: React.FunctionComponent<UpcomingTableProps> = ({
     setDateSelection('');
     setAddedToRoadmapSelection('');
     setPage(1);
-    setFiltersForURL(DEFAULT_FILTERS);
+    const resetView = noDataAvailable ? 'all' : selectedViewFilter;
+    setFiltersForURL({ ...DEFAULT_FILTERS, viewFilter: resetView });
   };
 
   const resetTypeFilter = () => {
@@ -399,6 +405,12 @@ export const UpcomingTable: React.FunctionComponent<UpcomingTableProps> = ({
     exportToFile(format, data);
   };
 
+  const isRelevantContentError = selectedViewFilter === 'relevant';
+  const contentErrorMessage =
+    isRelevantContentError && contentError === 'Network Error'
+      ? 'Refresh to try again'
+      : contentError ?? 'The data could not be loaded.';
+
   return (
     <React.Fragment>
       <UpcomingTableFilters
@@ -426,12 +438,14 @@ export const UpcomingTable: React.FunctionComponent<UpcomingTableProps> = ({
         setFiltersForURL={setFiltersForURL}
         selectedViewFilter={selectedViewFilter}
         handleViewFilterChange={handleViewFilterChange}
+        isRelevantFiltersDisabled={isRelevantFiltersDisabled}
         noDataAvailable={noDataAvailable}
         onExport={handleExport}
         canExport={sortedFilteredData.length > 0}
         isExportDisabled={isExportDisabled}
         exportDisabledTooltipContent={exportDisabledTooltipContent}
       />
+      {afterFiltersContent}
       {contentStatus === 'loading' ? (
         <div role="status" aria-label="Loading roadmap data" className="drf-upcoming__table-skeleton">
           <Stack hasGutter>
@@ -447,12 +461,18 @@ export const UpcomingTable: React.FunctionComponent<UpcomingTableProps> = ({
           </Stack>
         </div>
       ) : contentStatus === 'error' ? (
-        <EmptyState headingLevel="h2" titleText="Failed to load data" variant="sm">
-          <EmptyStateBody>{contentError ?? 'The data could not be loaded.'}</EmptyStateBody>
+        <EmptyState
+          headingLevel="h2"
+          titleText={isRelevantContentError ? 'Unable to load Roadmap data' : 'Failed to load data'}
+          variant="sm"
+          status="danger"
+          icon={ExclamationCircleIcon}
+        >
+          <EmptyStateBody>{contentErrorMessage}</EmptyStateBody>
           {onRetryContent && (
             <EmptyStateFooter>
               <EmptyStateActions>
-                <Button variant="link" onClick={onRetryContent}>
+                <Button variant={isRelevantContentError ? 'primary' : 'link'} onClick={onRetryContent}>
                   {contentRetryLabel}
                 </Button>
               </EmptyStateActions>
