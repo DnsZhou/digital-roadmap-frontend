@@ -541,28 +541,50 @@ describe('UpcomingTable', () => {
       expect(onRetryContent).toHaveBeenCalledTimes(1);
     });
 
-    test('keeps catalog load errors separate from Relevant refresh messaging', () => {
+    test('uses the shared Roadmap error presentation for All catalog failures', () => {
       render(
         <UpcomingTable
           {...defaultProps}
           selectedViewFilter="all"
           contentStatus="error"
           contentError="Network Error"
-          contentRetryLabel="Try again"
+          contentRetryLabel="Refresh"
           onRetryContent={jest.fn()}
         />
       );
 
-      expect(screen.getByRole('heading', { name: 'Failed to load data' })).toBeInTheDocument();
-      expect(screen.getByText('Network Error')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Try again' })).toHaveClass('pf-m-link');
+      expect(screen.getByRole('heading', { name: 'Unable to load Roadmap data' })).toBeInTheDocument();
+      expect(screen.getByText('Refresh to try again')).toBeInTheDocument();
+      expect(screen.queryByText('Network Error')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Refresh' })).toHaveClass('pf-m-primary');
       const errorState = document.querySelector('.pf-v6-c-empty-state.pf-m-danger');
       const errorIcon = errorState?.querySelector('.pf-v6-c-empty-state__icon svg');
       expect(errorIcon).toBeInTheDocument();
       expect(
-        errorIcon!.compareDocumentPosition(screen.getByRole('heading', { name: 'Failed to load data' })) &
+        errorIcon!.compareDocumentPosition(screen.getByRole('heading', { name: 'Unable to load Roadmap data' })) &
           Node.DOCUMENT_POSITION_FOLLOWING
       ).toBeTruthy();
+    });
+
+    test.each(['relevant', 'all'])('uses the same error layout for proxy failures in %s', (view) => {
+      const onRetryContent = jest.fn();
+      const proxyError = 'Error occurred while trying to proxy: roadmap API';
+      render(
+        <UpcomingTable
+          {...defaultProps}
+          selectedViewFilter={view}
+          contentStatus="error"
+          contentError={proxyError}
+          onRetryContent={onRetryContent}
+        />
+      );
+
+      expect(screen.getByRole('heading', { name: 'Unable to load Roadmap data' })).toBeInTheDocument();
+      expect(screen.getByText(proxyError)).toBeInTheDocument();
+      const refreshButton = screen.getByRole('button', { name: 'Refresh' });
+      expect(refreshButton).toHaveClass('pf-m-primary');
+      fireEvent.click(refreshButton);
+      expect(onRetryContent).toHaveBeenCalledTimes(1);
     });
 
     test('calls handleViewFilterChange when triggered', () => {
@@ -586,6 +608,35 @@ describe('UpcomingTable', () => {
 
       fireEvent.click(screen.getByTestId('export-csv'));
       expect(mockExportData).toHaveBeenCalledWith('csv', expect.any(Array));
+    });
+
+    test('exports All catalog rows with an unknown affected-system count as blank', () => {
+      const rowWithUnknownCount: UpcomingChanges = {
+        ...mockData[0],
+        details: {
+          summary: 'Roadmap summary',
+          architecture: null,
+          trainingTicket: '',
+          deployedDate: null,
+          lastModified: '',
+          detailFormat: 0,
+        },
+      };
+
+      render(<UpcomingTable {...defaultProps} data={[rowWithUnknownCount]} selectedViewFilter="all" />);
+      fireEvent.click(screen.getByTestId('export-csv'));
+
+      expect(mockExportData).toHaveBeenCalledWith('csv', [
+        {
+          Name: rowWithUnknownCount.name,
+          Type: rowWithUnknownCount.type,
+          Release: rowWithUnknownCount.release,
+          'Release date': rowWithUnknownCount.date,
+          Summary: 'Roadmap summary',
+          'Affected systems': '',
+          'Tracking ticket': '',
+        },
+      ]);
     });
 
     test('disables export when there are no rows to export', async () => {

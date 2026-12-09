@@ -7,6 +7,8 @@ import UpcomingTab from './Upcoming';
 import { getAccessibleHostUuids, getAllUpcomingChanges, getUpcomingChanges } from '../../api';
 import { UpcomingChanges } from '../../types/UpcomingChanges';
 
+const mockObserveUpcomingTableData = jest.fn();
+
 // Polyfill for structuredClone in test environment
 if (!global.structuredClone) {
   global.structuredClone = (obj: any) => JSON.parse(JSON.stringify(obj));
@@ -46,6 +48,7 @@ jest.mock('../UpcomingTable/UpcomingTable', () => {
     onRetryContent,
     contentRetryLabel,
   }: any) {
+    mockObserveUpcomingTableData(selectedViewFilter, data);
     return (
       <div data-testid="upcoming-table">
         <div data-testid="upcoming-table-filters-placeholder" />
@@ -252,13 +255,17 @@ describe('UpcomingTab', () => {
   describe('Initial Loading', () => {
     test('keeps the table controls visible while relevant data is loading', async () => {
       let resolveAll: (value: any) => void;
+      let reportProgress: ((progress: { completed: number; total: number }) => void) | undefined;
 
       // Create a promise that we can control
       const allPromise = new Promise((resolve) => {
         resolveAll = resolve;
       });
 
-      mockGetAllUpcomingChanges.mockReturnValue(allPromise as any);
+      mockGetAllUpcomingChanges.mockImplementation((_hostIds, onProgress) => {
+        reportProgress = onProgress;
+        return allPromise as any;
+      });
 
       // Render the component and wait for the loading state to be set
       await act(async () => {
@@ -292,6 +299,7 @@ describe('UpcomingTab', () => {
 
       // Resolve the promise
       await act(async () => {
+        reportProgress?.({ completed: 1, total: 1 });
         resolveAll!({ data: mockAllData });
       });
 
@@ -301,6 +309,12 @@ describe('UpcomingTab', () => {
           expect(screen.getByTestId('table-content-status')).toHaveTextContent('ready');
         },
         { timeout: 3000 }
+      );
+      expect(screen.getByTestId('upcoming-correlation-ready')).toBeInTheDocument();
+      expect(screen.getByText('1 / 1 systems')).toBeInTheDocument();
+      expect(screen.getByRole('progressbar', { name: 'Roadmap data loading complete' })).toHaveAttribute(
+        'aria-valuenow',
+        '100'
       );
     });
 
@@ -369,6 +383,30 @@ describe('UpcomingTab', () => {
       expect(mockGetUpcomingChanges).toHaveBeenCalledTimes(1);
       expect(mockGetAllUpcomingChanges).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId('table-data-count')).toHaveTextContent('1');
+    });
+
+    test('reuses each view snapshot across repeated switches', async () => {
+      renderComponent();
+      await waitFor(() => expect(screen.getByTestId('table-data-count')).toHaveTextContent('1'));
+
+      const latestRows = (view: string): UpcomingChanges[] => {
+        const calls = mockObserveUpcomingTableData.mock.calls.filter(([selectedView]) => selectedView === view);
+        return calls[calls.length - 1][1];
+      };
+      const relevantRows = latestRows('relevant');
+
+      fireEvent.click(screen.getByTestId('switch-to-all'));
+      await waitFor(() => expect(screen.getByTestId('table-content-status')).toHaveTextContent('ready'));
+      const allRows = latestRows('all');
+      expect(screen.getByTestId('table-affected-counts')).toHaveTextContent('[4,0,0]');
+
+      fireEvent.click(screen.getByTestId('switch-to-relevant'));
+      expect(latestRows('relevant')).toBe(relevantRows);
+      expect(screen.getByTestId('table-data-count')).toHaveTextContent('1');
+
+      fireEvent.click(screen.getByTestId('switch-to-all'));
+      expect(latestRows('all')).toBe(allRows);
+      expect(screen.getByTestId('table-affected-counts')).toHaveTextContent('[4,0,0]');
     });
 
     test('retries transient host UUID lookup failures up to three attempts', async () => {
@@ -462,13 +500,15 @@ describe('UpcomingTab', () => {
         expect(screen.getByTestId('table-content-status')).toHaveTextContent('ready');
         expect(screen.getByTestId('table-data-count')).toHaveTextContent('3');
       });
+      expect(screen.queryByTestId('upcoming-correlation-progress')).not.toBeInTheDocument();
       expect(screen.getByTestId('relevant-filters-disabled')).toHaveTextContent('false');
       expect(screen.getByTestId('counts-pending')).toHaveTextContent('true');
-      expect(screen.getByTestId('export-disabled')).toHaveTextContent('true');
+      expect(screen.getByTestId('export-disabled')).toHaveTextContent('false');
 
       fireEvent.click(screen.getByTestId('switch-to-relevant'));
       expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('relevant');
       expect(screen.getByTestId('table-content-status')).toHaveTextContent('loading');
+      expect(screen.getByTestId('upcoming-correlation-progress')).toBeInTheDocument();
       expect(screen.getByTestId('relevant-filters-disabled')).toHaveTextContent('true');
 
       fireEvent.click(screen.getByTestId('switch-to-all'));
@@ -478,6 +518,11 @@ describe('UpcomingTab', () => {
       await act(async () => resolveCorrelation(upcomingResponse(mockAllData)));
       await waitFor(() => expect(screen.getByTestId('counts-pending')).toHaveTextContent('false'));
       expect(screen.getByTestId('export-disabled')).toHaveTextContent('false');
+      expect(screen.queryByTestId('upcoming-correlation-ready')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('switch-to-relevant'));
+      expect(screen.getByTestId('upcoming-correlation-ready')).toBeInTheDocument();
+      expect(screen.getByText('1 / 1 systems')).toBeInTheDocument();
     });
 
     test('keeps Relevant available when the static catalog fails', async () => {
@@ -505,10 +550,40 @@ describe('UpcomingTab', () => {
       expect(screen.getByTestId('table-content-status')).toHaveTextContent('ready');
       expect(screen.getByTestId('table-data-count')).toHaveTextContent('3');
       expect(screen.getByTestId('counts-failed')).toHaveTextContent('true');
-      expect(screen.getByTestId('export-disabled')).toHaveTextContent('true');
-      expect(screen.getByTestId('export-disabled-tooltip')).toHaveTextContent('Data failed to load');
+      expect(screen.getByTestId('export-disabled')).toHaveTextContent('false');
       expect(screen.getByTestId('upcoming-correlation-error')).toBeInTheDocument();
       expect(screen.getByTestId('retry-correlation')).toHaveTextContent('Retry affected system counts');
+    });
+
+    test('refreshes catalog and correlation together when both sources fail in All', async () => {
+      mockGetUpcomingChanges
+        .mockRejectedValueOnce(new Error('Catalog unavailable'))
+        .mockResolvedValueOnce({ data: mockCatalogData } as Awaited<ReturnType<typeof getUpcomingChanges>>);
+      mockGetAllUpcomingChanges
+        .mockRejectedValueOnce(new Error('Correlation unavailable'))
+        .mockResolvedValueOnce(upcomingResponse(mockAllData));
+      setupSearchParamsMock({ viewFilter: 'all' });
+
+      renderComponent('viewFilter=all');
+
+      await waitFor(() => {
+        expect(screen.getByTestId('table-content-status')).toHaveTextContent('error');
+        expect(screen.getByTestId('counts-failed')).toHaveTextContent('true');
+      });
+      expect(screen.queryByTestId('upcoming-correlation-error')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('upcoming-correlation-progress')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('upcoming-correlation-ready')).not.toBeInTheDocument();
+      expect(screen.getByTestId('retry-content')).toHaveTextContent('Refresh');
+
+      fireEvent.click(screen.getByTestId('retry-content'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('table-content-status')).toHaveTextContent('ready');
+        expect(screen.getByTestId('counts-failed')).toHaveTextContent('false');
+      });
+      expect(mockGetUpcomingChanges).toHaveBeenCalledTimes(2);
+      expect(mockGetAccessibleHostUuids).toHaveBeenCalledTimes(2);
+      expect(mockGetAllUpcomingChanges).toHaveBeenCalledTimes(2);
     });
 
     test('retries correlation from All without refetching the catalog', async () => {
@@ -526,6 +601,7 @@ describe('UpcomingTab', () => {
       await waitFor(() => {
         expect(screen.queryByTestId('upcoming-correlation-error')).not.toBeInTheDocument();
         expect(screen.getByTestId('counts-failed')).toHaveTextContent('false');
+        expect(screen.getByTestId('table-affected-counts')).toHaveTextContent('[4,0,0]');
       });
       expect(mockGetAccessibleHostUuids).toHaveBeenCalledTimes(2);
       expect(mockGetUpcomingChanges).toHaveBeenCalledTimes(1);
@@ -564,6 +640,7 @@ describe('UpcomingTab', () => {
       await waitFor(() => {
         expect(screen.getByTestId('table-content-status')).toHaveTextContent('ready');
         expect(screen.getByTestId('table-data-count')).toHaveTextContent('3');
+        expect(screen.getByTestId('table-affected-counts')).toHaveTextContent('[4,0,0]');
       });
       expect(mockGetAccessibleHostUuids).toHaveBeenCalledTimes(1);
       expect(mockGetAllUpcomingChanges).toHaveBeenCalledTimes(1);
@@ -583,6 +660,8 @@ describe('UpcomingTab', () => {
       expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('all');
       expect(screen.getByTestId('table-data-count')).toHaveTextContent('3');
       expect(screen.getByTestId('table-affected-counts')).toHaveTextContent('[0,0,0]');
+      expect(screen.getByRole('heading', { name: /Roadmap data loaded for 0 systems/ })).toBeInTheDocument();
+      expect(screen.queryByRole('progressbar', { name: 'Roadmap data loading complete' })).not.toBeInTheDocument();
     });
 
     test('rejects whitespace-only host UUIDs before starting correlation', async () => {
@@ -812,6 +891,36 @@ describe('UpcomingTab', () => {
         expect(screen.getByTestId('table-data-count')).toHaveTextContent('3');
         expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('all');
       });
+      expect(screen.getByTestId('switch-to-relevant')).toBeDisabled();
+      expect(screen.getByRole('heading', { name: /Roadmap data loaded for 1 system/ })).toBeInTheDocument();
+      expect(screen.getByText('1 / 1 systems')).toBeInTheDocument();
+      expect(screen.getByText('No relevant roadmap items were found.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      expect(screen.queryByTestId('upcoming-correlation-ready')).not.toBeInTheDocument();
+    });
+
+    test('shows completion in All when correlation finishes with no relevant items', async () => {
+      mockGetAllUpcomingChanges.mockResolvedValue(upcomingResponse(mockNoRelevantData));
+      setupSearchParamsMock({ viewFilter: 'all' });
+
+      renderComponent('viewFilter=all');
+
+      await waitFor(() => expect(screen.getByTestId('upcoming-correlation-ready')).toBeInTheDocument());
+      expect(screen.getByTestId('selected-view-filter')).toHaveTextContent('all');
+      expect(screen.getByText('1 / 1 systems')).toBeInTheDocument();
+    });
+
+    test('does not show a completion alert above an All catalog error', async () => {
+      mockGetUpcomingChanges.mockRejectedValue(new Error('Catalog unavailable'));
+      mockGetAllUpcomingChanges.mockResolvedValue(upcomingResponse(mockNoRelevantData));
+
+      renderComponent();
+      await waitFor(() => expect(screen.getByTestId('no-data-available')).toHaveTextContent('true'));
+      fireEvent.click(screen.getByTestId('switch-to-all'));
+
+      await waitFor(() => expect(screen.getByTestId('table-content-status')).toHaveTextContent('error'));
+      expect(screen.queryByTestId('upcoming-correlation-progress')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('upcoming-correlation-ready')).not.toBeInTheDocument();
     });
 
     test('prevents switching to relevant when no relevant data available', async () => {

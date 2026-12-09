@@ -62,7 +62,7 @@ const capitalizeFirstLetter = (string: string) => {
   return string.charAt(0).toUpperCase() + string.slice(1);
 };
 
-const isRelevant = (item: UpcomingChanges) => (item.details?.potentiallyAffectedSystemsCount ?? 0) > 0;
+const isRelevant = (item: UpcomingChangeRow) => (item.details?.potentiallyAffectedSystemsCount ?? 0) > 0;
 
 const filtersFromSearchParams = (params: URLSearchParams): Filter => {
   const filters: Filter = { ...DEFAULT_FILTERS };
@@ -88,9 +88,38 @@ type UpcomingCatalogRow = UpcomingChangeIdentity & {
   details?: Partial<UpcomingChangeDetails>;
 };
 
+type ViewData = {
+  rows: UpcomingChanges[];
+  deprecations: number;
+  additions: number;
+  changes: number;
+};
+
+type ViewDataCache = {
+  catalogSource: UpcomingCatalogRow[] | null;
+  correlationSource: UpcomingChangeRow[] | null;
+  fallbackDate: string | null;
+  emptyInventory: boolean;
+  catalog: ViewData | null;
+  relevant: ViewData | null;
+  all: ViewData | null;
+};
+
+const emptyViewData: ViewData = { rows: [], deprecations: 0, additions: 0, changes: 0 };
+
+const createViewData = (rows: UpcomingChanges[]): ViewData => {
+  const data: ViewData = { rows, deprecations: 0, additions: 0, changes: 0 };
+  rows.forEach((row) => {
+    if (row.type === 'Deprecation') data.deprecations += 1;
+    if (row.type === 'Addition' || row.type === 'Enhancement') data.additions += 1;
+    if (row.type === 'Change') data.changes += 1;
+  });
+  return data;
+};
+
 const PREPARING_DESCRIPTION =
   'Large environments can take a few minutes to calculate. Keep this tab open to watch progress.';
-const READY_ALERT_TITLE = 'Relevant roadmap data is ready.';
+const READY_DESCRIPTION = 'Relevant roadmap data is ready to view.';
 const WORKSPACE_FILTERING_ERROR = 'Error: Workspace filtering is not yet implemented';
 const MAX_HOST_UUID_LOOKUP_ATTEMPTS = 3;
 type InitialFilterKey = 'name' | 'type' | 'release' | 'date' | 'addedToRoadmap';
@@ -229,6 +258,15 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
   const correlationRowsRef = useRef<UpcomingChangeRow[] | null>(null);
   const correlationInventoryEmptyRef = useRef(false);
   const catalogFallbackDateRef = useRef(getLocalDateString());
+  const viewDataCacheRef = useRef<ViewDataCache>({
+    catalogSource: null,
+    correlationSource: null,
+    fallbackDate: null,
+    emptyInventory: false,
+    catalog: null,
+    relevant: null,
+    all: null,
+  });
   const initialUrlFiltersAppliedRef = useRef(false);
 
   const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -267,11 +305,48 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
   const dateParam = initialSearchParamsRef.current.get('date');
   const addedToRoadmapParam = initialSearchParamsRef.current.get('addedToRoadmap');
 
-  const processData = useCallback((data: UpcomingChanges[]) => {
-    setNumDeprecations(data.filter((item) => item.type === 'Deprecation').length);
-    setNumAdditions(data.filter((item) => item.type === 'Addition' || item.type === 'Enhancement').length);
-    setNumChanges(data.filter((item) => item.type === 'Change').length);
-    setVisibleData(data);
+  const getViewData = useCallback((): ViewDataCache => {
+    // Rebuild derived views only when a source or its formatting context changes.
+    const cached = viewDataCacheRef.current;
+    const catalogSource = catalogRowsRef.current;
+    const correlationSource = correlationRowsRef.current;
+    const fallbackDate = catalogFallbackDateRef.current;
+    const emptyInventory = correlationInventoryEmptyRef.current;
+    const catalogChanged = catalogSource !== cached.catalogSource || fallbackDate !== cached.fallbackDate;
+    const correlationChanged =
+      correlationSource !== cached.correlationSource || fallbackDate !== cached.fallbackDate;
+
+    if (!catalogChanged && !correlationChanged && emptyInventory === cached.emptyInventory) {
+      return cached;
+    }
+
+    const catalog = catalogChanged
+      ? catalogSource === null
+        ? null
+        : createViewData(formatUpcomingRows(catalogSource, fallbackDate))
+      : cached.catalog;
+    const relevant = correlationChanged
+      ? correlationSource === null
+        ? null
+        : createViewData(formatUpcomingRows(correlationSource.filter(isRelevant), fallbackDate))
+      : cached.relevant;
+    const all =
+      catalogSource !== null && correlationSource !== null
+        ? createViewData(
+            mergeCatalogWithCorrelation(catalogSource, correlationSource, fallbackDate, emptyInventory)
+          )
+        : catalog;
+
+    const next = { catalogSource, correlationSource, fallbackDate, emptyInventory, catalog, relevant, all };
+    viewDataCacheRef.current = next;
+    return next;
+  }, []);
+
+  const processData = useCallback((data: ViewData) => {
+    setNumDeprecations(data.deprecations);
+    setNumAdditions(data.additions);
+    setNumChanges(data.changes);
+    setVisibleData(data.rows);
   }, []);
 
   const applyInitialUrlFilters = useCallback(
@@ -283,10 +358,7 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
       // Release and date values describe the complete roadmap catalog. Relevant
       // rows can be empty for a valid catalog filter, so defer invalidation until
       // the catalog has loaded and can be used as the validation source.
-      const catalogData =
-        catalogRowsRef.current === null
-          ? undefined
-          : formatUpcomingRows(catalogRowsRef.current, catalogFallbackDateRef.current);
+      const catalogData = getViewData().catalog?.rows;
       const canValidateCatalogFilters = catalogData !== undefined;
 
       const newFilters: Filter = { ...filtersForURLRef.current, viewFilter: view };
@@ -341,45 +413,18 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
       filtersForURLRef.current = newFilters;
       setSearchParamsRef.current(buildURL(newFilters));
     },
-    [addedToRoadmapParam, dateParam, nameParam, releaseParam, typeParam]
+    [addedToRoadmapParam, dateParam, getViewData, nameParam, releaseParam, typeParam]
   );
 
   const applyView = useCallback(
     (view: string) => {
-      if (view === 'all') {
-        const catalog = catalogRowsRef.current;
-        const rows = catalog
-          ? correlationRowsRef.current
-            ? mergeCatalogWithCorrelation(
-                catalog,
-                correlationRowsRef.current,
-                catalogFallbackDateRef.current,
-                correlationInventoryEmptyRef.current
-              )
-            : formatUpcomingRows(catalog, catalogFallbackDateRef.current)
-          : [];
-        processData(rows);
-        setNoDataAvailable(
-          correlationRowsRef.current !== null &&
-            !formatUpcomingRows(
-              correlationRowsRef.current as UpcomingCatalogRow[],
-              catalogFallbackDateRef.current
-            ).some(isRelevant)
-        );
-        return rows;
-      }
-
-      const correlationRows = correlationRowsRef.current;
-      const rows = correlationRows
-        ? formatUpcomingRows(correlationRows as UpcomingCatalogRow[], catalogFallbackDateRef.current).filter(
-            isRelevant
-          )
-        : [];
-      processData(rows);
-      setNoDataAvailable(correlationRows !== null && rows.length === 0);
-      return rows;
+      const snapshot = getViewData();
+      const data = (view === 'all' ? snapshot.all : snapshot.relevant) ?? emptyViewData;
+      processData(data);
+      setNoDataAvailable(snapshot.relevant !== null && snapshot.relevant.rows.length === 0);
+      return data.rows;
     },
-    [processData]
+    [getViewData, processData]
   );
 
   const changeView = useCallback(
@@ -424,14 +469,8 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
         const rows = response.data as UpcomingCatalogRow[];
         catalogRowsRef.current = rows;
         setCatalogStatus('ready');
-        const allRows = correlationRowsRef.current
-          ? mergeCatalogWithCorrelation(
-              rows,
-              correlationRowsRef.current,
-              fallbackDate,
-              correlationInventoryEmptyRef.current
-            )
-          : formatUpcomingRows(rows, fallbackDate);
+        const snapshot = getViewData();
+        const allRows = snapshot.all?.rows ?? [];
         applyView(selectedViewFilterRef.current);
 
         if (!initialUrlFiltersAppliedRef.current) {
@@ -439,9 +478,8 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
         }
         if (
           selectedViewFilterRef.current === 'relevant' &&
-          correlationRowsRef.current !== null &&
-          formatUpcomingRows(correlationRowsRef.current as UpcomingCatalogRow[], fallbackDate).filter(isRelevant)
-            .length === 0 &&
+          snapshot.relevant !== null &&
+          snapshot.relevant.rows.length === 0 &&
           rows.length > 0
         ) {
           changeView('all', true);
@@ -454,7 +492,7 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
         setCatalogStatus('error');
       }
     },
-    [applyInitialUrlFilters, applyView, changeView]
+    [applyInitialUrlFilters, applyView, changeView, getViewData]
   );
 
   const loadCorrelation = useCallback(
@@ -497,20 +535,18 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
           return;
         }
         correlationRowsRef.current = rows;
-        const relevantRows = formatUpcomingRows(
-          rows as UpcomingCatalogRow[],
-          catalogFallbackDateRef.current
-        ).filter(isRelevant);
+        const relevantRows = getViewData().relevant?.rows ?? [];
         setNoDataAvailable(relevantRows.length === 0);
         const viewAtCompletion = selectedViewFilterRef.current;
         const activeRows = applyView(viewAtCompletion);
-        if (viewAtCompletion === 'all') {
-          setShowReadyAlert(true);
-          setReadyAlertDismissed(false);
-        } else if (relevantRows.length === 0 && catalogRowsRef.current && catalogRowsRef.current.length > 0) {
-          changeView('all', true);
-        } else if (!initialUrlFiltersAppliedRef.current && relevantRows.length > 0) {
-          applyInitialUrlFilters(activeRows, viewAtCompletion);
+        setShowReadyAlert(true);
+        setReadyAlertDismissed(false);
+        if (viewAtCompletion !== 'all') {
+          if (relevantRows.length === 0 && catalogRowsRef.current && catalogRowsRef.current.length > 0) {
+            changeView('all', true);
+          } else if (!initialUrlFiltersAppliedRef.current && relevantRows.length > 0) {
+            applyInitialUrlFilters(activeRows, viewAtCompletion);
+          }
         }
       } catch (error) {
         if (signal.aborted || isAbortError(error)) {
@@ -520,7 +556,15 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
         failCorrelation(error);
       }
     },
-    [applyInitialUrlFilters, applyView, changeView, completeCorrelation, failCorrelation, startCorrelationTask]
+    [
+      applyInitialUrlFilters,
+      applyView,
+      changeView,
+      completeCorrelation,
+      failCorrelation,
+      getViewData,
+      startCorrelationTask,
+    ]
   );
 
   const startCatalog = useCallback(() => {
@@ -667,11 +711,19 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
     ? toErrorObject(correlation.error)
     : undefined;
   const correlationError = correlation.status === 'error';
-  const exportIsDisabled = activeViewIsAll
-    ? catalogStatus !== 'ready' || correlation.status !== 'ready'
-    : correlation.status !== 'ready';
-  const exportDisabledTooltipContent =
-    contentStatus === 'error' || (activeViewIsAll && correlationError) ? 'Data failed to load' : 'Still loading';
+  const retryActiveContent = () => {
+    if (!activeViewIsAll) {
+      retryCorrelation();
+      return;
+    }
+
+    retryCatalog();
+    if (correlationError) {
+      retryCorrelation();
+    }
+  };
+  const exportIsDisabled = activeViewIsAll ? catalogStatus !== 'ready' : correlation.status !== 'ready';
+  const exportDisabledTooltipContent = contentStatus === 'error' ? 'Data failed to load' : 'Still loading';
   const cardCountsReady = activeViewIsAll ? catalogStatus === 'ready' : correlation.status === 'ready';
   const cardsContent = (value: number) =>
     cardCountsReady ? (
@@ -693,8 +745,10 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
     progress && progress.total > 0
       ? "We're preparing roadmap data for " + progress.total.toLocaleString('en-US') + ' systems'
       : "We're preparing roadmap data";
-  const progressAlert =
-    correlation.status === 'loading' ? (
+  const loadedSystemCount = progress?.total ?? 0;
+  const showReadyInCurrentView = !activeViewIsAll || (noDataAvailable && catalogStatus === 'ready');
+  const statusAlert =
+    !activeViewIsAll && correlation.status === 'loading' ? (
       <div data-testid="upcoming-correlation-progress">
         <BatchLoadAlert
           title={preparingTitle}
@@ -702,6 +756,29 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
           completed={progress?.completed ?? 0}
           total={progress?.total ?? 0}
           progressAriaLabel="Roadmap data loading progress"
+        />
+      </div>
+    ) : showReadyInCurrentView && correlation.status === 'ready' && showReadyAlert && !readyAlertDismissed ? (
+      <div data-testid="upcoming-correlation-ready">
+        <BatchLoadAlert
+          title={`Roadmap data loaded for ${loadedSystemCount.toLocaleString('en-US')} ${pluralize(
+            loadedSystemCount,
+            'system'
+          )}`}
+          description={noDataAvailable ? 'No relevant roadmap items were found.' : READY_DESCRIPTION}
+          completed={loadedSystemCount}
+          total={loadedSystemCount}
+          variant="success"
+          actionClose={
+            <AlertActionCloseButton
+              aria-label="Close"
+              onClose={() => {
+                setReadyAlertDismissed(true);
+                setShowReadyAlert(false);
+              }}
+            />
+          }
+          progressAriaLabel="Roadmap data loading complete"
         />
       </div>
     ) : null;
@@ -768,25 +845,7 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
           </GridItem>
         </Grid>
       </StackItem>
-      {showReadyAlert && activeViewIsAll && !readyAlertDismissed && (
-        <StackItem>
-          <Alert
-            variant="success"
-            isInline
-            title={READY_ALERT_TITLE}
-            actionClose={
-              <AlertActionCloseButton
-                aria-label="Close"
-                onClose={() => {
-                  setReadyAlertDismissed(true);
-                  setShowReadyAlert(false);
-                }}
-              />
-            }
-          />
-        </StackItem>
-      )}
-      {activeViewIsAll && correlationError && (
+      {activeViewIsAll && catalogStatus === 'ready' && correlationError && (
         <StackItem data-testid="upcoming-correlation-error">
           <Alert
             variant="danger"
@@ -821,13 +880,13 @@ const UpcomingTab: React.FC<React.PropsWithChildren> = () => {
             (correlation.status === 'idle' || correlation.status === 'loading')
           }
           noDataAvailable={noDataAvailable}
-          afterFiltersContent={progressAlert}
+          afterFiltersContent={statusAlert}
           contentStatus={contentStatus}
           contentError={activeError?.message}
-          onRetryContent={activeViewIsAll ? retryCatalog : retryCorrelation}
-          contentRetryLabel={activeViewIsAll ? 'Try again' : 'Refresh'}
+          onRetryContent={retryActiveContent}
+          contentRetryLabel="Refresh"
           countsPending={activeViewIsAll && catalogStatus === 'ready' && correlation.status === 'loading'}
-          countsFailed={activeViewIsAll && catalogStatus === 'ready' && correlation.status === 'error'}
+          countsFailed={activeViewIsAll && correlation.status === 'error'}
           isExportDisabled={exportIsDisabled}
           exportDisabledTooltipContent={exportDisabledTooltipContent}
         />

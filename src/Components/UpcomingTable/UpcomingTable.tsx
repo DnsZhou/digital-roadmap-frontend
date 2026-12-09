@@ -86,7 +86,7 @@ export const UpcomingTable: React.FunctionComponent<UpcomingTableProps> = ({
   contentStatus = 'ready',
   contentError,
   onRetryContent,
-  contentRetryLabel = 'Retry all',
+  contentRetryLabel = 'Refresh',
   countsPending = false,
   countsFailed = false,
   isExportDisabled = false,
@@ -405,11 +405,8 @@ export const UpcomingTable: React.FunctionComponent<UpcomingTableProps> = ({
     exportToFile(format, data);
   };
 
-  const isRelevantContentError = selectedViewFilter === 'relevant';
   const contentErrorMessage =
-    isRelevantContentError && contentError === 'Network Error'
-      ? 'Refresh to try again'
-      : contentError ?? 'The data could not be loaded.';
+    contentError === 'Network Error' ? 'Refresh to try again' : contentError ?? 'The data could not be loaded.';
 
   return (
     <React.Fragment>
@@ -463,7 +460,7 @@ export const UpcomingTable: React.FunctionComponent<UpcomingTableProps> = ({
       ) : contentStatus === 'error' ? (
         <EmptyState
           headingLevel="h2"
-          titleText={isRelevantContentError ? 'Unable to load Roadmap data' : 'Failed to load data'}
+          titleText="Unable to load Roadmap data"
           variant="sm"
           status="danger"
           icon={ExclamationCircleIcon}
@@ -472,7 +469,7 @@ export const UpcomingTable: React.FunctionComponent<UpcomingTableProps> = ({
           {onRetryContent && (
             <EmptyStateFooter>
               <EmptyStateActions>
-                <Button variant={isRelevantContentError ? 'primary' : 'link'} onClick={onRetryContent}>
+                <Button variant="primary" onClick={onRetryContent}>
                   {contentRetryLabel}
                 </Button>
               </EmptyStateActions>

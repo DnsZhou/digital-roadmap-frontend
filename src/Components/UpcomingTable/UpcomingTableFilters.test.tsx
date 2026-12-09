@@ -16,6 +16,7 @@ const mockResetTypeFilter = jest.fn();
 const mockSetFiltersForURL = jest.fn();
 const mockHandleViewFilterChange = jest.fn();
 const mockOnExport = jest.fn();
+const originalWindowInnerWidth = window.innerWidth;
 
 const defaultProps = {
   itemCount: 50,
@@ -52,6 +53,10 @@ describe('UpcomingTableFilters', () => {
     jest.clearAllMocks();
   });
 
+  afterEach(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWindowInnerWidth });
+  });
+
   describe('Basic Rendering', () => {
     test('renders all filter components', () => {
       render(<UpcomingTableFilters {...defaultProps} />);
@@ -85,6 +90,39 @@ describe('UpcomingTableFilters', () => {
       );
 
       expect(screen.getByRole('button', { name: 'Export host list' })).toBeDisabled();
+    });
+
+    test('keeps responsive filters and view switching available during Relevant loading', () => {
+      render(<UpcomingTableFilters {...defaultProps} isRelevantFiltersDisabled isExportDisabled />);
+
+      expect(screen.getByRole('button', { name: 'Show Filters' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Name' })).toBeDisabled();
+      expect(screen.getByPlaceholderText('Filter by name')).toBeDisabled();
+      const allButton = screen.getByRole('button', { name: 'All' });
+      const toggleGroup = allButton.closest('.pf-m-toggle-group');
+      expect(toggleGroup).not.toBeNull();
+      expect(toggleGroup).not.toHaveClass('pf-m-show');
+      expect(allButton).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Relevant only' })).toBeEnabled();
+
+      fireEvent.click(allButton);
+      expect(mockHandleViewFilterChange).toHaveBeenCalledWith('all');
+    });
+
+    test('tracks viewport breakpoints when the page context has no measured width', () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+
+      render(<UpcomingTableFilters {...defaultProps} />);
+
+      const allButton = screen.getByRole('button', { name: 'All' });
+      const toggleGroup = allButton.closest('.pf-m-toggle-group');
+      expect(toggleGroup).toHaveClass('pf-m-show');
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
+      fireEvent(window, new Event('resize'));
+
+      expect(toggleGroup).not.toHaveClass('pf-m-show');
+      expect(screen.getByRole('button', { name: 'Show Filters' })).toBeInTheDocument();
     });
   });
 
